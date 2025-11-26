@@ -1,0 +1,833 @@
+﻿//////////////////////////////////////////////////////////////////////////
+//
+//	MG_MouseS_BiomeBuilder.cs
+//	Автор: MaximGodyna
+//  GitHub: https://github.com/MrWorner
+//	
+//	Описание:	Стратегия для мыши: Создание ландшафта   				
+//			    
+/////////////////////////////////////////////////////////////////////////////////
+
+using Sirenix.OdinInspector;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.Tilemaps;
+using MG_HexGameTBS.Map;
+using MG_Base.Control;
+using MG_HexGameTBS.UI;
+using MG_Base.UI;
+using MG_HexGameTBS.UI.ScenarioEditor;
+
+namespace MG_HexGameTBS.Control.Strategy
+{
+    public class MG_MouseS_BiomeBuilder : MG_MouseStrategy
+    {
+        private static MG_MouseS_BiomeBuilder _instance;
+        public static MG_MouseS_BiomeBuilder Instance { get => _instance; }
+
+        #region Поля: Необходимые модули/компоненты
+        [PropertyOrder(-2), BoxGroup("Необходимые модули"), Required(InfoMessageType.Error), SerializeField] private MG_GlobalHexMap _map;
+        [PropertyOrder(-1), BoxGroup("Необходимые компоненты"), Required(InfoMessageType.Error), SerializeField] private MG_Cursor _сursor;
+        [PropertyOrder(-1), BoxGroup("Необходимые компоненты"), Required(InfoMessageType.Error), SerializeField] private MGUI_HintPanelController _editorPanel_UnderPanelText;
+        [PropertyOrder(-1), BoxGroup("Необходимые компоненты"), Required(InfoMessageType.Error), SerializeField] private Tile _hexTile_Sims;
+        [PropertyOrder(-1), BoxGroup("Необходимые компоненты"), Required(InfoMessageType.Error), SerializeField] private Tile _hexTile_Sims_RED;
+        [PropertyOrder(-1), BoxGroup("Необходимые компоненты"), Required(InfoMessageType.Error), SerializeField] private MGUI_DebugPanelController _debugPanelController;
+        #endregion Поля: Необходимые модули/компоненты
+
+        #region Поля
+        [BoxGroup("Debug"), SerializeField, ReadOnly] private MG_HexBiomeInfo _chosenType_Left;
+        [BoxGroup("Debug"), SerializeField, ReadOnly] private MG_HexBiomeInfo _chosenType_Right;
+        [BoxGroup("Debug"), SerializeField, ReadOnly] Vector3Int _clickedPos;
+        [BoxGroup("Debug"), SerializeField, ReadOnly] MGUI_BiomeBuilderController.Mode _chosenMode = MGUI_BiomeBuilderController.Mode.Size_x1;
+        [BoxGroup("Создавать ли клетки на пустой локации"), SerializeField] bool _isCreateNewCellAllowed;
+        [BoxGroup("Debug"), SerializeField, ReadOnly] bool _isDynamicActivedByLeftClick = true;
+
+        [BoxGroup("Debug"), SerializeField, ReadOnly] bool _isEraserModeEnabled_LeftClick = false;
+        [BoxGroup("Debug"), SerializeField, ReadOnly] bool _isEraserModeEnabled_RightClick = false;
+
+        private Camera _mainCamera;
+        private GameObject _cameraObject;
+
+        private bool _isDynamicActivated = false;
+        private Vector2Int _startPos_Dynamic;
+        private Vector2Int _endPos_Dynamic;
+        private Vector2Int _currentPos_Dynamic;
+        #endregion Поля
+
+        #region Публичные методы
+        public void SetChosenLeftType(MG_HexBiomeInfo type)
+        {
+            _chosenType_Left = type;
+        }
+
+        public void SetChosenRightType(MG_HexBiomeInfo type)
+        {
+            _chosenType_Right = type;
+        }
+
+        public void SetLeftEraserMode(bool val)
+        {
+            _isEraserModeEnabled_LeftClick = val;
+        }
+
+        public void SetRightEraserMode(bool val)
+        {
+            _isEraserModeEnabled_RightClick = val;
+        }
+        #endregion Публичные методы
+
+        #region Методы UNITY
+        private void Awake()
+        {
+            _mainCamera = Camera.main;
+            _cameraObject = _mainCamera.gameObject;
+
+            if (_instance)
+            {
+                Debug.Log("<color=red>MG_MouseS_BiomeBuilder Awake(): объект '_instance' уже назначен!</color>", this);
+            }
+            else
+            {
+                _instance = this;
+            }
+
+            ///_finalMap = _finalMap ?? MG_GameManager.GlobalHexMap;
+            ///if (_chosenType_Left == null) Debug.Log("<color=red>MG_MouseS_GroundBrush Awake(): объект '_groundType' не прикреплен!</color>", this);
+            ///if (_chosenType_Right == null) Debug.Log("<color=red>MG_MouseS_GroundBrush Awake(): объект '_groundTypeAfterRemove' не прикреплен!</color>", this);
+            ///
+            if (_editorPanel_UnderPanelText == null) Debug.Log("<color=red>MG_MouseS_BiomeBuilder Awake(): объект '_editorPanel_UnderPanelText' не прикреплен!</color>", this);
+            if (_map == null) Debug.Log("<color=red>MG_MouseS_BiomeBuilder Awake(): объект '_finalMap' не прикреплен!</color>", this);
+            if (_сursor == null) Debug.Log("<color=red>MG_MouseS_BiomeBuilder Awake(): объект '_сursor' не прикреплен!</color>", this);
+            if (_hexTile_Sims == null) Debug.Log("<color=red>MG_MouseS_BiomeBuilder Awake(): объект '_hexTile_Sims' не прикреплен!</color>", this);
+            if (_hexTile_Sims_RED == null) Debug.Log("<color=red>MG_MouseS_BiomeBuilder Awake(): объект '_hexTile_Sims_RED' не прикреплен!</color>", this);
+            if (_debugPanelController == null) Debug.Log("<color=red>MG_MouseS_BiomeBuilder Awake(): объект '_debugPanelController' не прикреплен!</color>", this);
+        }
+        #endregion Методы UNITY
+
+        #region Родительские перегружаемые методы MG_MouseStrategy
+        public override void AnyBefore(Vector3 mousePos)
+        {
+
+        }
+
+        public override void AnyAfter(Vector3 mousePos)
+        {
+            MG_CameraWheelZoomer_S.ZoomByMouseWeel(_mainCamera);
+
+            var pos = _map.WorldToCellPos(mousePos);
+            var mousePosFixed = _map.CellPosToWorld(pos);
+
+            _сursor.MoveCursorMultiTileIconsIfSet(mousePosFixed);
+
+            UpdateDebugLabels();
+        }
+
+        public void SetMode(MGUI_BiomeBuilderController.Mode chosenMode)
+        {
+            _chosenMode = chosenMode;
+
+            if (_isDynamicActivated)
+            {
+                ResetDynamic();
+                _isDynamicActivated = false;
+            }
+        }
+
+        public override void Idling(Vector3 mousePos)
+        {
+            MG_CameraDragger.CheckAndDisableDrag();
+
+            if (_isDynamicActivated)
+            {
+                OnEnterNewCellPos_Dynamic(mousePos);
+            }
+        }
+
+        public override void LeftClick(Vector3 mousePos)
+        {
+            if (EventSystem.current.IsPointerOverGameObject())
+            {
+                return;
+            }
+
+            MG_CameraDragger.CheckAndDisableDrag();
+
+            Vector2Int pos = (Vector2Int)_map.WorldToCellPos(mousePos);
+
+
+            switch (_chosenMode)
+            {
+                case MGUI_BiomeBuilderController.Mode.Size_x1:
+
+                    if (!_isEraserModeEnabled_LeftClick)
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Left.BiomeType);
+                    }
+                    else
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    }
+
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Size_x2:
+
+                    if (!_isEraserModeEnabled_LeftClick)
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Left.BiomeType);
+                    }
+                    else
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    }
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+
+                            if (!_isEraserModeEnabled_LeftClick)
+                            {
+                                _map.ChangeBiome(correctedPos, _chosenType_Left.BiomeType);
+                            }
+                            else
+                            {
+                                _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                            }
+                        }
+                    }
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Size_x3:
+
+                    if (!_isEraserModeEnabled_LeftClick)
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Left.BiomeType);
+                    }
+                    else
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    }
+
+                    for (int i = 0; i < 6; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+
+                            if (!_isEraserModeEnabled_LeftClick)
+                            {
+                                _map.ChangeBiome(correctedPos, _chosenType_Left.BiomeType);
+                            }
+                            else
+                            {
+                                _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                            }
+                        }
+                    }
+
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Fill:
+                    ReplaceCellTypeInArea(pos, _chosenType_Left.BiomeType);
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Replace:
+                    ReplaceCellTypeInAllCellsOfChosenType(pos, _chosenType_Left.BiomeType);
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Dynamic:
+                    break;
+                case MGUI_BiomeBuilderController.Mode.None:
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_x1:
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_x2:
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+                            _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                        }
+                    }
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_x3:
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    for (int i = 0; i < 6; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+                            _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                        }
+                    }
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_Dynamic:
+                    break;
+                default:
+                    //Debug.Log("<color=red>MG_MouseS_GroundBrush LeftClick(): 'DEFAULT!'!</color>", this);
+                    break;
+            }
+        }
+
+        public override void RightClick(Vector3 mousePos)
+        {
+            if (EventSystem.current.IsPointerOverGameObject())
+            {
+                return;
+            }
+
+            MG_CameraDragger.CheckAndDisableDrag();
+
+            Vector2Int pos = (Vector2Int)_map.WorldToCellPos(mousePos);
+
+            switch (_chosenMode)
+            {
+                case MGUI_BiomeBuilderController.Mode.Size_x1:
+
+                    if (!_isEraserModeEnabled_RightClick)
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    }
+                    else
+                    {
+                        _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    }
+
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Size_x2:
+
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+                            _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                        }
+                    }
+
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Size_x3:
+
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+
+                    for (int i = 0; i < 6; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+                            _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                        }
+                    }
+
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Fill:
+                    ReplaceCellTypeInArea(pos, _chosenType_Right.BiomeType);
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Replace:
+                    ReplaceCellTypeInAllCellsOfChosenType(pos, _chosenType_Right.BiomeType);
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Dynamic:
+                    break;
+                case MGUI_BiomeBuilderController.Mode.None:
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_x1:
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_x2:
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+                            _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                        }
+                    }
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_x3:
+                    _map.ChangeBiome(pos, _chosenType_Right.BiomeType);
+                    for (int i = 0; i < 6; i++)
+                    {
+                        HashSet<Vector3Int> ringCells = MG_GeometryHexFunctions.Cube_ring(MG_GeometryHexFunctions.Oddr_to_cube(new Vector3Int(pos.x, pos.y, 0)), i);
+
+                        foreach (Vector3Int hexCellPos in ringCells)
+                        {
+                            int col = hexCellPos.x + (hexCellPos.z - (hexCellPos.z & 1)) / 2;
+                            int row = hexCellPos.z;
+                            Vector2Int correctedPos = new Vector2Int(col, -row);
+                            _map.ChangeBiome(correctedPos, _chosenType_Right.BiomeType);
+                        }
+                    }
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_Dynamic:
+                    break;
+                default:
+                    //Debug.Log("<color=red>MG_MouseS_GroundBrush LeftClick(): 'DEFAULT!'!</color>", this);
+                    break;
+            }
+        }
+
+        public override void LeftClickDown(Vector3 mousePos)
+        {
+            if (EventSystem.current.IsPointerOverGameObject())
+            {
+                return;
+            }
+
+            switch (_chosenMode)
+            {
+                case MGUI_BiomeBuilderController.Mode.Dynamic:
+
+                    if (!_isDynamicActivated)
+                    {
+                        _isDynamicActivedByLeftClick = true;
+                        ActivateDynamic(mousePos);
+                    }
+                    else
+                    {
+                        ApplyAndDeactivateDynamic(mousePos);
+                    }
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_Dynamic:
+
+                    if (!_isDynamicActivated)
+                    {
+                        _isDynamicActivedByLeftClick = false;///Необходим для удаления
+                        ActivateDynamic(mousePos);
+                    }
+                    else
+                    {
+                        ApplyAndDeactivateDynamic(mousePos);
+                    }
+                    break;
+                default:
+                    //Debug.Log("<color=red>MG_MouseS_GroundBrush LeftClick(): 'DEFAULT!'!</color>", this);
+                    break;
+            }
+        }
+
+        public override void RightClickDown(Vector3 mousePos)
+        {
+            if (EventSystem.current.IsPointerOverGameObject())
+            {
+                return;
+            }
+
+            switch (_chosenMode)
+            {
+                case MGUI_BiomeBuilderController.Mode.Dynamic:
+
+                    if (!_isDynamicActivated)
+                    {
+                        _isDynamicActivedByLeftClick = false;
+                        ActivateDynamic(mousePos);
+                    }
+                    else
+                    {
+                        ResetDynamic();
+                    }
+                    break;
+                case MGUI_BiomeBuilderController.Mode.Erasor_Dynamic:
+
+                    if (!_isDynamicActivated)
+                    {
+                        _isDynamicActivedByLeftClick = false;///Необходим для удаления
+                        ActivateDynamic(mousePos);
+                    }
+                    else
+                    {
+                        ApplyAndDeactivateDynamic(mousePos);
+                    }
+                    break;
+                default:
+                    //Debug.Log("<color=red>MG_MouseS_GroundBrush LeftClick(): 'DEFAULT!'!</color>", this);
+                    break;
+            }
+        }
+
+        public override void MiddleClick(Vector3 mousePos)
+        {
+            MG_CameraDragger.Drag(_mainCamera, _cameraObject);
+        }
+
+        public override void OnStrategyDeactivated()
+        {
+            //throw new NotImplementedException();
+        }
+
+        public override void OnStrategyActivated()
+        {
+            //throw new NotImplementedException();
+        }
+        #endregion Родительские перегружаемые методы MG_MouseStrategy
+
+        #region Личные методы
+        private void UpdateDebugLabels()
+        {
+            Vector3 worldPos = Camera.main.ScreenToWorldPoint(Input.mousePosition);
+            MG_HexCellData data = _map.TryGetCell(worldPos);
+
+            string labelText = "";
+
+            if (data.IsValid())
+            {
+                labelText += "Cell: <color=yellow>" + data.pos.x + " " + data.pos.y + "</color>";
+                labelText += " | Tool: <color=yellow>" + _chosenMode + "</color>";
+                labelText += " | Chosen Type: <color=yellow>" + _chosenType_Left.Name + "</color>";
+                //labelText += " | Neighbours: <color=yellow>" + data.GetNeighboursPositions().Count + "</color>";
+
+                if (_map.IsCellOccupied(data))
+                {
+                    labelText += " | <color=red>Occupied</color>";
+                }
+                else
+                {
+                    labelText += " | <color=green>Free</color>";
+                }
+
+
+                labelText += " | Terrain: <color=yellow>" + data.cellType.Terrain + "</color>";
+                labelText += " | Feature: <color=yellow>" + data.cellType.Feature + "</color>";
+                labelText += " | Biome: <color=yellow>" + data.cellType.BiomeType + "</color>";
+
+            }
+            else
+            {
+                labelText += "Cell: <color=yellow>--</color>";
+                labelText += " | Tool: <color=yellow>" + _chosenMode + "</color>";
+                labelText += " | Chosen Type: <color=yellow>" + _chosenType_Left.Name + "</color>";
+                labelText += " | Neighbours: <color=yellow>--</color>";
+            }
+
+            _debugPanelController.Show(labelText);
+        }
+        #endregion Личные методы
+
+        #region Личные методы (Dynamic)
+        private void ActivateDynamic(Vector3 mousePos)
+        {
+            Debug.Log("ActivateDynamic(Vector3 mousePos)");
+            _isDynamicActivated = true;
+            _startPos_Dynamic = (Vector2Int)_map.WorldToCellPos(mousePos);
+        }
+
+        private void ApplyAndDeactivateDynamic(Vector3 mousePos)
+        {
+            MG_HexBiomeInfo type;
+            if (_isDynamicActivedByLeftClick)
+            {
+                type = _chosenType_Left;
+            }
+            else
+            {
+                type = _chosenType_Right;
+            }
+
+
+            Debug.Log("ApplyAndDeactivateDynamic(Vector3 mousePos)");
+
+            ResetDynamic();
+            _endPos_Dynamic = (Vector2Int)_map.WorldToCellPos(mousePos);
+
+            _isDynamicActivated = false;
+
+            Tilemap ghostTilemap = _map.GhostTileMap1;
+            ghostTilemap.ClearAllTiles();
+
+            int x_start = _startPos_Dynamic.x;
+            int y_start = _startPos_Dynamic.y;
+
+            int x_end = _endPos_Dynamic.x;
+            int y_end = _endPos_Dynamic.y;
+
+
+            if (x_start == x_end && y_start == y_end)
+            {
+                Vector2Int newPos = new Vector2Int(x_start, y_start);
+                _map.ChangeBiome(newPos, type.BiomeType);
+                return;
+            }
+
+            if (x_start < x_end)
+            {
+                if (y_start < y_end)
+                {
+                    for (int x = x_start; x < x_end + 1; x++)
+                    {
+                        for (int y = y_start; y < y_end + 1; y++)
+                        {
+                            Vector2Int newPos = new Vector2Int(x, y);
+                            _map.ChangeBiome(newPos, type.BiomeType);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int x = x_start; x < x_end + 1; x++)
+                    {
+                        for (int y = y_start; y > y_end - 1; y--)
+                        {
+                            Vector2Int newPos = new Vector2Int(x, y);
+                            _map.ChangeBiome(newPos, type.BiomeType);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                if (y_start < y_end)
+                {
+                    for (int x = x_start; x > x_end - 1; x--)
+                    {
+                        for (int y = y_start; y < y_end + 1; y++)
+                        {
+                            Vector2Int newPos = new Vector2Int(x, y);
+                            _map.ChangeBiome(newPos, type.BiomeType);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int x = x_start; x > x_end - 1; x--)
+                    {
+                        for (int y = y_start; y > y_end - 1; y--)
+                        {
+                            Vector2Int newPos = new Vector2Int(x, y);
+                            _map.ChangeBiome(newPos, type.BiomeType);
+                        }
+                    }
+                }
+            }
+        }
+
+        private void GenerateGhostCells(Vector2Int pos)
+        {
+            Tile chosenTile;
+            if (_isDynamicActivedByLeftClick)
+            {
+                chosenTile = _hexTile_Sims;
+            }
+            else
+            {
+                chosenTile = _hexTile_Sims_RED;
+            }
+
+            Tilemap ghostTilemap = _map.GhostTileMap1;
+            ghostTilemap.ClearAllTiles();
+
+            _endPos_Dynamic = pos;
+
+            int x_start = _startPos_Dynamic.x;
+            int y_start = _startPos_Dynamic.y;
+
+            int x_end = _endPos_Dynamic.x;
+            int y_end = _endPos_Dynamic.y;
+
+            if (x_start == x_end && y_start == y_end)
+            {
+                ghostTilemap.SetTile(new Vector3Int(x_start, y_start, 0), chosenTile);
+                _editorPanel_UnderPanelText.Show(1 + "x" + 1 + " = " + 1);
+                return;
+            }
+
+            int xCount = 0;
+            int yCount = 0;
+
+
+            if (x_start < x_end)
+            {
+                if (y_start < y_end)
+                {
+                    for (int x = x_start; x < x_end + 1; x++)
+                    {
+                        xCount++;
+                        yCount = 0;
+                        for (int y = y_start; y < y_end + 1; y++)
+                        {
+                            yCount++;
+                            var newPos = new Vector3Int(x, y, 0);
+                            ghostTilemap.SetTile(newPos, chosenTile);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int x = x_start; x < x_end + 1; x++)
+                    {
+                        xCount++;
+                        yCount = 0;
+                        for (int y = y_start; y > y_end - 1; y--)
+                        {
+                            yCount++;
+                            var newPos = new Vector3Int(x, y, 0);
+                            ghostTilemap.SetTile(newPos, chosenTile);
+                        }
+                    }
+                }
+            }
+            else
+            {
+
+                if (y_start < y_end)
+                {
+                    for (int x = x_start; x > x_end - 1; x--)
+                    {
+                        xCount++;
+                        yCount = 0;
+                        for (int y = y_start; y < y_end + 1; y++)
+                        {
+                            yCount++;
+                            var newPos = new Vector3Int(x, y, 0);
+                            ghostTilemap.SetTile(newPos, chosenTile);
+                        }
+                    }
+                }
+                else
+                {
+
+                    for (int x = x_start; x > x_end - 1; x--)
+                    {
+                        xCount++;
+                        yCount = 0;
+                        for (int y = y_start; y > y_end - 1; y--)
+                        {
+                            yCount++;
+                            var newPos = new Vector3Int(x, y, 0);
+                            ghostTilemap.SetTile(newPos, chosenTile);
+                        }
+                    }
+                }
+            }
+
+            string text = xCount + "x" + yCount + " = " + (xCount * yCount);
+            _editorPanel_UnderPanelText.Show(text);
+
+        }
+
+        private void OnEnterNewCellPos_Dynamic(Vector3 mousePos)
+        {
+            Tilemap ghostTilemap = _map.GhostTileMap1;
+            Vector2Int pos = (Vector2Int)ghostTilemap.WorldToCell(mousePos);
+
+            if (_currentPos_Dynamic != pos)
+            {
+                _currentPos_Dynamic = pos;
+
+                GenerateGhostCells(pos);
+            }
+        }
+
+        private void ResetDynamic()
+        {
+            Tilemap ghostTilemap = _map.GhostTileMap1;
+            ghostTilemap.ClearAllTiles();
+            _isDynamicActivated = false;
+
+            _editorPanel_UnderPanelText.Hide();
+        }
+
+        #endregion Личные методы (Dynamic)
+
+        #region Личные методы (FILL and Replace)
+        private void ReplaceCellTypeInArea(Vector2Int pos, Biome newBiome)
+        {
+            if (!_map.IsValidCell(pos))
+            {
+                return;
+            }
+
+            Biome oldBiome = _map.GetCellData(pos).cellType.BiomeType;
+
+            if (oldBiome == newBiome)
+            {
+                return;
+            }
+
+            bool isWaterToReplace = _map.GetCellData(pos).cellType.IsWater();
+
+            Stack<Vector2Int> cellsToCheck = new Stack<Vector2Int>();
+            cellsToCheck.Push(pos);
+
+            while (cellsToCheck.Count > 0)
+            {
+                Vector2Int currentPos = cellsToCheck.Pop();
+
+                if (_map.IsValidCell(currentPos))
+                {
+                    Biome currentBiome = _map.GetCellData(currentPos).cellType.BiomeType;
+                    bool isWater = _map.GetCellData(currentPos).cellType.IsWater();
+
+                    if (currentBiome == oldBiome && isWater == isWaterToReplace)
+                    {
+                        _map.ChangeBiome(currentPos, newBiome);
+
+                        var neighborsPosList = _map.GetHexCellNeighborsPositions(currentPos);
+
+                        foreach (Vector2Int neighborPos in neighborsPosList)
+                        {
+                            cellsToCheck.Push(neighborPos);
+                        }
+                    }
+                }
+            }
+        }
+
+        private void ReplaceCellTypeInAllCellsOfChosenType(Vector2Int pos, Biome newBiome)
+        {
+            if (!_map.IsValidCell(pos))
+            {
+                return;
+            }
+
+            Biome oldBiome = _map.GetCellData(pos).cellType.BiomeType;
+            bool isWaterToReplace = _map.GetCellData(pos).cellType.IsWater();
+
+            MG_HexCellData[,] cells = _map.GetAllCells();
+
+            foreach (MG_HexCellData cell in cells)
+            {
+                bool isWater = _map.GetCellData(cell.pos).cellType.IsWater();
+
+                if (cell.cellType.BiomeType == oldBiome && isWaterToReplace == isWater)
+                {
+                    _map.ChangeBiome(cell.pos, newBiome);
+                }
+            }
+        }
+        #endregion Личные методы (FILL and Replace)
+    }
+}

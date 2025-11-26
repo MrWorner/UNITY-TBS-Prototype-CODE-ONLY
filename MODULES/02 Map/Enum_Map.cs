@@ -1,0 +1,15 @@
+﻿
+/////////////////////////////////////////////////////////////////////////////////
+//
+//	Enum_Map.cs
+//	Автор: MaximGodyna
+//  GitHub: https://github.com/MrWorner
+//	
+//	Описание:   Энумераторы    				
+//
+/////////////////////////////////////////////////////////////////////////////////
+
+namespace MG_HexGameTBS.Map
+{
+    public enum MapType { TopDown2D, Isometric2D, Hexagonal2DFT, Hexagonal2DPT, Total3D };//Тип карты  
+}
